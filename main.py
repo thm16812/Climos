@@ -5,6 +5,7 @@ A terminal tool for testing mercy operation plans against scenarios.
 """
 
 import sys
+from datetime import date
 import click
 from rich.console import Console
 from rich.prompt import Prompt, Confirm
@@ -249,6 +250,46 @@ def report(scenario_id, plan_id):
             sys.exit(1)
         for r in reports:
             display.print_report(r)
+
+
+# ─── Wind Analysis Commands ──────────────────────────────────────────────────
+
+@cli.group()
+def wind():
+    """ASOS wind trend analysis."""
+    pass
+
+
+@wind.command("bowling")
+@click.option("--start-year", default=2021, show_default=True,
+              help="First year of historical baseline")
+def wind_bowling(start_year: int):
+    """Wind trend analysis for KBWG (Bowling Green, KY) — last 5 yrs vs current YTD."""
+    import wind_analysis
+
+    today = date.today()
+    console.print(
+        f"\n[cyan]Fetching ASOS hourly obs for KBWG ({start_year}–{today.year})...[/cyan]"
+    )
+    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
+                  transient=True) as prog:
+        prog.add_task(
+            f"Downloading from Iowa Environmental Mesonet (this may take ~30s)...",
+            total=None,
+        )
+        stats = wind_analysis.fetch_wind_data(
+            start_year=start_year,
+            end_year=today.year,
+            end_month=today.month,
+            end_day=today.day,
+        )
+
+    console.print(
+        f"[green]Loaded {sum(s.obs_count for s in stats):,} observations "
+        f"across {len(stats)} station-months.[/green]\n"
+    )
+    report = wind_analysis.build_trend_report(stats, current_year=today.year)
+    display.print_wind_trend(report)
 
 
 # ─── Entry Point ─────────────────────────────────────────────────────────────

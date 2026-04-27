@@ -123,6 +123,149 @@ def print_comparison(comparison: list[dict]) -> None:
     console.print(table)
 
 
+def print_wind_trend(report: dict) -> None:
+    """Render KBWG wind trend analysis with Rich tables."""
+    from rich.text import Text
+
+    station = report["station"]
+    current_year = report["current_year"]
+    hist_years = report["hist_years"]
+    monthly_hist = report["monthly_hist"]
+    monthly_current = report["monthly_current"]
+    annual = report["annual"]
+    ytd = report["ytd_summary"]
+
+    hist_label = f"{hist_years[0]}–{hist_years[-1]}" if hist_years else "N/A"
+
+    console.print(Panel(
+        f"[bold cyan]KBWG Wind Trend Analysis — Bowling Green, KY[/bold cyan]\n"
+        f"[dim]ASOS Station {station} · Iowa Environmental Mesonet[/dim]\n"
+        f"[dim]Historical baseline: {hist_label}  ·  Current: {current_year} YTD[/dim]",
+        expand=False,
+    ))
+
+    # ── YTD headline comparison ───────────────────────────────────────────────
+    h_avg = ytd.get("hist_avg_mph")
+    c_avg = ytd.get("curr_avg_mph")
+    h_calm = ytd.get("hist_calm_pct")
+    c_calm = ytd.get("curr_calm_pct")
+    ytd_months_str = ", ".join(
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]
+        for m in ytd.get("months", [])
+    )
+
+    headline_lines = []
+    if h_avg is not None and c_avg is not None:
+        delta = c_avg - h_avg
+        sign = "+" if delta >= 0 else ""
+        delta_color = "green" if delta >= 0 else "red"
+        headline_lines.append(
+            f"  Avg speed  [bold]{c_avg:.1f} mph[/bold] ({current_year} YTD)"
+            f"  vs  [dim]{h_avg:.1f} mph[/dim] (hist)  "
+            f"[{delta_color}]{sign}{delta:.1f} mph[/{delta_color}]"
+        )
+    if h_calm is not None and c_calm is not None:
+        cdelta = c_calm - h_calm
+        csign = "+" if cdelta >= 0 else ""
+        ccol = "yellow" if abs(cdelta) > 2 else "dim"
+        headline_lines.append(
+            f"  Calm freq  [bold]{c_calm:.1f}%[/bold] ({current_year} YTD)"
+            f"  vs  [dim]{h_calm:.1f}%[/dim] (hist)  "
+            f"[{ccol}]{csign}{cdelta:.1f} pp[/{ccol}]"
+        )
+    if headline_lines:
+        console.print(Panel(
+            "\n".join(headline_lines),
+            title=f"[bold yellow]YTD Snapshot ({ytd_months_str})[/bold yellow]",
+            expand=False,
+        ))
+
+    # ── Annual summary table ──────────────────────────────────────────────────
+    ann_table = Table(
+        title="Annual Wind Summary", box=box.ROUNDED,
+        show_header=True, header_style="bold cyan",
+    )
+    ann_table.add_column("Year", style="bold", width=9)
+    ann_table.add_column("Avg (mph)", justify="right", width=10)
+    ann_table.add_column("Max (mph)", justify="right", width=10)
+    ann_table.add_column("Calm %", justify="right", width=9)
+    ann_table.add_column("Prevail Dir", justify="center", width=12)
+    ann_table.add_column("Obs", justify="right", width=8)
+
+    for year in hist_years + [current_year]:
+        a = annual.get(year)
+        if not a:
+            continue
+        is_curr = year == current_year
+        label = f"{year} *" if is_curr else str(year)
+        row_style = "bold yellow" if is_curr else ""
+        avg = f"{a['avg_speed_mph']:.1f}" if a["avg_speed_mph"] is not None else "—"
+        mx = f"{a['max_speed_mph']:.1f}" if a["max_speed_mph"] is not None else "—"
+        calm = f"{a['calm_pct']:.1f}%" if a["calm_pct"] is not None else "—"
+        pdir = a["prevailing_dir"] or "—"
+        obs = str(a["obs_count"])
+        ann_table.add_row(label, avg, mx, calm, pdir, obs, style=row_style)
+
+    console.print(ann_table)
+    console.print("[dim]  * partial year (YTD)[/dim]\n")
+
+    # ── Monthly comparison table ──────────────────────────────────────────────
+    mon_table = Table(
+        title=f"Monthly Detail: {current_year} vs Historical Avg",
+        box=box.ROUNDED, header_style="bold cyan",
+    )
+    mon_table.add_column("Month", width=7)
+    mon_table.add_column(f"{current_year}\nAvg mph", justify="right", width=10)
+    mon_table.add_column("Hist\nAvg mph", justify="right", width=10)
+    mon_table.add_column("Δ mph", justify="right", width=8)
+    mon_table.add_column(f"{current_year}\nCalm%", justify="right", width=10)
+    mon_table.add_column("Hist\nCalm%", justify="right", width=10)
+    mon_table.add_column("Hist\nDir", justify="center", width=7)
+    mon_table.add_column(f"{current_year}\nDir", justify="center", width=7)
+
+    month_names = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    for month in sorted(monthly_hist.keys()):
+        hist = monthly_hist[month]
+        curr = monthly_current.get(month)
+
+        h_avg_m = hist.get("avg_speed_mph")
+        c_avg_m = curr["avg_speed_mph"] if curr else None
+
+        h_avg_str = f"{h_avg_m:.1f}" if h_avg_m is not None else "—"
+        c_avg_str = f"{c_avg_m:.1f}" if c_avg_m is not None else "[dim]—[/dim]"
+
+        if h_avg_m is not None and c_avg_m is not None:
+            delta = c_avg_m - h_avg_m
+            sign = "+" if delta >= 0 else ""
+            col = "green" if delta >= 0 else "red"
+            delta_str = f"[{col}]{sign}{delta:.1f}[/{col}]"
+        else:
+            delta_str = "[dim]—[/dim]"
+
+        h_calm_m = hist.get("calm_pct")
+        c_calm_m = curr["calm_pct"] if curr else None
+        h_calm_str = f"{h_calm_m:.1f}%" if h_calm_m is not None else "—"
+        c_calm_str = f"{c_calm_m:.1f}%" if c_calm_m is not None else "[dim]—[/dim]"
+
+        h_dir = hist.get("prevailing_dir") or "—"
+        c_dir = (curr["prevailing_dir"] or "—") if curr else "[dim]—[/dim]"
+
+        row_style = "" if curr else "dim"
+        mon_table.add_row(
+            month_names[month],
+            c_avg_str, h_avg_str, delta_str,
+            c_calm_str, h_calm_str,
+            h_dir, c_dir,
+            style=row_style,
+        )
+
+    console.print(mon_table)
+    console.print("[dim]  Calm = wind speed < 3 kts · Dir = prevailing direction · Hist = 5-yr avg[/dim]\n")
+
+
 def print_scenarios_table(scenarios: list[Scenario]) -> None:
     if not scenarios:
         console.print("[yellow]No scenarios found. Create one with: scenario new[/yellow]")
